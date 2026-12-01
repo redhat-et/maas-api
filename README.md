@@ -31,6 +31,24 @@ The default `upstream` profile preserves the full old maas-api behavior.
 - `LICENSE` — Apache License 2.0
 - `NOTICE` — upstream attribution
 
+## Image
+
+The image is published by `.github/workflows/publish.yaml` to both registries
+with the same digest:
+
+```text
+quay.io/modden/enmaas-maas-api   (private, interim)
+quay.io/redhat-et/enmaas-api     (public, organization namespace)
+```
+
+The workflow pushes `sha-<full-commit>` and `main` to each registry, verifies
+both report the same digest, and records both `image@digest` references in the
+run summary. The modden publishing is unchanged; the redhat-et repository is an
+additional destination. Note that `quay.io/redhat-et/enmaas-api` previously
+hosted the Python implementation of this service; this Go image takes over its
+mutable `main` tag going forward, while existing digest pins of the Python
+image remain valid.
+
 ## Upstream references
 
 - `upstream` — `opendatahub-io/models-as-a-service`

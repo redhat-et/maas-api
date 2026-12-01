@@ -3,12 +3,24 @@ name: Publish
 on:
   push:
     branches: [main]
+  workflow_dispatch:
+    inputs:
+      dry-run:
+        description: >-
+          Validate credentials and log in to both registries without
+          publishing. Disable only to deliberately publish the
+          dispatched main ref.
+        required: false
+        default: true
+        type: boolean
+
+# Serialize publishes of the same ref: overlapping runs must not race the
+# mutable tags across the two registries. In-progress runs are never cancelled.
+concurrency:
+  group: publish-${{ github.ref }}
+  cancel-in-progress: false
 
 permissions: {}
-
-concurrency:
-  group: publish-maas-api
-  cancel-in-progress: false
 
 jobs:
   publish:
@@ -18,9 +30,11 @@ jobs:
       contents: read
     env:
       # Interim namespace: personal (quay.io/modden) with a repo-scoped
-      # builder robot. Migration to an org-owned repo is a follow-up here
-      # plus the cluster pull secret.
+      # builder robot. The organization destination is
+      # quay.io/redhat-et/enmaas-api, which this Go service takes over from
+      # the earlier Python image of the same name.
       IMAGE: quay.io/modden/enmaas-maas-api
+      ORG_IMAGE: quay.io/redhat-et/enmaas-api
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -38,6 +52,23 @@ jobs:
           go test -race ./...
           go vet ./...
 
+      # Runs after the tests so a missing mirror secret never suppresses
+      # test results, and before anything is built or published.
+      - name: Check publish credentials
+        env:
+          QUAY_USERNAME: ${{ secrets.QUAY_USERNAME }}
+          QUAY_TOKEN: ${{ secrets.QUAY_TOKEN }}
+          QUAY_ORG_USERNAME: ${{ secrets.QUAY_ORG_USERNAME }}
+          QUAY_ORG_TOKEN: ${{ secrets.QUAY_ORG_TOKEN }}
+        shell: bash
+        run: |
+          for secret in QUAY_USERNAME QUAY_TOKEN QUAY_ORG_USERNAME QUAY_ORG_TOKEN; do
+            if [ -z "${!secret}" ]; then
+              echo "::error::${secret} is not set; nothing has been published"
+              exit 1
+            fi
+          done
+
       - name: Build image
         run: |
           docker build \
@@ -47,43 +78,128 @@ jobs:
             --label "org.opencontainers.image.version=$GITHUB_REF_NAME" \
             -t "$IMAGE:main" \
             -t "$IMAGE:sha-$GITHUB_SHA" \
+            -t "$ORG_IMAGE:main" \
+            -t "$ORG_IMAGE:sha-$GITHUB_SHA" \
             -f maas-api/Dockerfile maas-api/
 
-      - name: Log in to Quay
+      # Both logins happen before any push so a credential problem fails the
+      # run with nothing published. Separate configuration directories keep
+      # the second session from overwriting the first.
+      - name: Log in to modden Quay
         env:
           QUAY_USERNAME: ${{ secrets.QUAY_USERNAME }}
           QUAY_TOKEN: ${{ secrets.QUAY_TOKEN }}
         run: |
-          printf '%s' "$QUAY_TOKEN" | docker login quay.io \
+          mkdir -p "$RUNNER_TEMP/docker-modden"
+          printf '%s' "$QUAY_TOKEN" | docker --config "$RUNNER_TEMP/docker-modden" login quay.io \
             -u "$QUAY_USERNAME" --password-stdin
 
-      - name: Push full-SHA tag
-        run: docker push "$IMAGE:sha-$GITHUB_SHA"
+      - name: Log in to redhat-et Quay
+        env:
+          QUAY_ORG_USERNAME: ${{ secrets.QUAY_ORG_USERNAME }}
+          QUAY_ORG_TOKEN: ${{ secrets.QUAY_ORG_TOKEN }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/docker-org"
+          printf '%s' "$QUAY_ORG_TOKEN" | docker --config "$RUNNER_TEMP/docker-org" login quay.io \
+            -u "$QUAY_ORG_USERNAME" --password-stdin
 
-      - name: Record digest
+      # Immutable tags first on both registries; the mutable main tags move
+      # only after both registries carry the verified digest. Publishing
+      # runs on push to main, or on a manual dispatch with dry-run disabled
+      # on the main ref; every dispatch defaults to publishing nothing.
+      - name: Push modden full-SHA tag
+        if: github.ref == 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || inputs['dry-run'] == false)
+        run: docker --config "$RUNNER_TEMP/docker-modden" push "$IMAGE:sha-$GITHUB_SHA"
+
+      - name: Push redhat-et full-SHA tag
+        if: github.ref == 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || inputs['dry-run'] == false)
+        run: docker --config "$RUNNER_TEMP/docker-org" push "$ORG_IMAGE:sha-$GITHUB_SHA"
+
+      - name: Record and verify digests
+        if: github.ref == 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || inputs['dry-run'] == false)
         id: digest
         run: |
-          digest="$(docker buildx imagetools inspect \
-            "$IMAGE:sha-$GITHUB_SHA" --format '{{json .Manifest}}' | jq -r '.digest')"
-          test -n "$digest"
-          printf '%s\n' "$digest" | grep -Eq '^sha256:[0-9a-f]{64}$' || {
-            echo "::error::unexpected digest: $digest"
+          # DOCKER_CONFIG selects the matching login session for each
+          # inspect; the buildx plugin reads its registry credentials
+          # from that variable. Hashing the raw manifest bytes verifies
+          # any artifact layout (a single manifest or an OCI index) and
+          # does not depend on buildx template formats; the JSON form's
+          # digest field is empty for an index. Capturing the bytes
+          # before hashing keeps the digest equal to the registry's own
+          # digest and fails closed on empty output instead of hashing
+          # nothing.
+          modden_raw="$(DOCKER_CONFIG="$RUNNER_TEMP/docker-modden" docker buildx imagetools inspect \
+            --raw "$IMAGE:sha-$GITHUB_SHA")" || {
+            echo "::error::manifest inspection failed for $IMAGE:sha-$GITHUB_SHA"
             exit 1
           }
+          org_raw="$(DOCKER_CONFIG="$RUNNER_TEMP/docker-org" docker buildx imagetools inspect \
+            --raw "$ORG_IMAGE:sha-$GITHUB_SHA")" || {
+            echo "::error::manifest inspection failed for $ORG_IMAGE:sha-$GITHUB_SHA"
+            exit 1
+          }
+          [ -n "$modden_raw" ] || {
+            echo "::error::empty manifest for $IMAGE:sha-$GITHUB_SHA"
+            exit 1
+          }
+          [ -n "$org_raw" ] || {
+            echo "::error::empty manifest for $ORG_IMAGE:sha-$GITHUB_SHA"
+            exit 1
+          }
+          digest="sha256:$(printf '%s' "$modden_raw" | sha256sum | cut -d' ' -f1)"
+          org_digest="sha256:$(printf '%s' "$org_raw" | sha256sum | cut -d' ' -f1)"
+          if [ "$digest" != "$org_digest" ]; then
+            echo "::error::digest mismatch: $IMAGE is $digest but $ORG_IMAGE is $org_digest"
+            exit 1
+          fi
           echo "digest=$digest" >> "$GITHUB_OUTPUT"
           {
             echo "### Published maas-api image"
             echo ""
-            echo "\`$IMAGE@$digest\`"
+            echo "Both registries carry the same digest:"
+            echo ""
+            echo "- \`$IMAGE@$digest\`"
+            echo "- \`$ORG_IMAGE@$digest\`"
             echo ""
             echo "- commit: \`$GITHUB_SHA\`"
             echo "- ref: \`$GITHUB_REF\`"
             echo "- workflow run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Move main tag
-        run: docker push "$IMAGE:main"
+      # Re-runs and queued dispatches carry the commit they were created
+      # for; the mutable tags must never move main backward.
+      - name: Refuse to move main tags from a stale commit
+        if: github.ref == 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || inputs['dry-run'] == false)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          remote_head="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)"
+          if [ "$remote_head" != "$GITHUB_SHA" ]; then
+            echo "::error::main is at $remote_head; refusing to move main tags from $GITHUB_SHA"
+            exit 1
+          fi
 
-      - name: Log out of Quay
+      - name: Move modden main tag
+        if: github.ref == 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || inputs['dry-run'] == false)
+        run: docker --config "$RUNNER_TEMP/docker-modden" push "$IMAGE:main"
+
+      - name: Move redhat-et main tag
+        if: github.ref == 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || inputs['dry-run'] == false)
+        run: docker --config "$RUNNER_TEMP/docker-org" push "$ORG_IMAGE:main"
+
+      - name: Record dry-run outcome
+        if: github.event_name == 'workflow_dispatch' && inputs['dry-run'] == true
+        run: |
+          {
+            echo "### Publish dry run"
+            echo ""
+            echo "Checked all four publish credentials, ran the tests and the"
+            echo "image build, and logged in to both registries. Nothing was"
+            echo "published."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Log out of both Quay sessions
         if: always()
-        run: docker logout quay.io || true
+        run: |
+          docker --config "$RUNNER_TEMP/docker-modden" logout quay.io || true
+          docker --config "$RUNNER_TEMP/docker-org" logout quay.io || true
