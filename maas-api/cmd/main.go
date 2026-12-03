@@ -274,6 +274,7 @@ func registerEnMaaSHandlers(
 	apiKeyRoutes := v1Routes.Group("/api-keys", strictAuthMiddleware...)
 	apiKeyRoutes.GET("/config", apiKeyHandler.GetAPIKeyConfig)
 	apiKeyRoutes.POST("", apiKeyHandler.CreateAPIKey)
+	apiKeyRoutes.POST("/bulk-revoke", apiKeyHandler.BulkRevokeAPIKeys)
 	apiKeyRoutes.GET("/:id", apiKeyHandler.GetAPIKey)
 	apiKeyRoutes.DELETE("/:id", apiKeyHandler.RevokeAPIKey)
 	v1Routes.POST("/api-keys/search", append(optionalAuthMiddleware, apiKeyHandler.SearchAPIKeys)...)
