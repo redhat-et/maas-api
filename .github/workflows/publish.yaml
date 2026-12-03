@@ -2,11 +2,12 @@ name: Publish
 
 # Publishes the maas-api image to the public organization repository
 # quay.io/redhat-et/enmaas-api on every push to main. The build and publish
-# mechanics mirror redhat-et/praxis-ai's publish-quay workflow (single
-# destination, no mirror): docker/build-push-action with the GitHub Actions
-# cache, SPDX SBOMs, and a mutable main tag that moves only while the built
-# commit is still the branch tip. Ownership, rotation, and the release
-# policy are documented in docs/image-publishing.md.
+# mechanics mirror redhat-et/praxis-ai's publish-quay workflow; maas-api has
+# a single destination, so the registry-side mirror step is omitted.
+# docker/build-push-action with the GitHub Actions cache, SPDX SBOMs, and a
+# mutable main tag that moves only while the built commit is still the branch
+# tip. Ownership, rotation, tag expiration, and the release policy are
+# documented in docs/image-publishing.md.
 
 on:
   push:

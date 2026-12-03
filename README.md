@@ -42,9 +42,10 @@ quay.io/redhat-et/enmaas-api
 
 The workflow pushes `sha-<full-commit>` and, when the built commit is still
 the tip of `main`, the mutable `main` tag, and records the digest in the run
-summary. Deploys must pin the digest. The build and publish mechanics mirror
-`redhat-et/praxis-ai`'s publish workflow (single destination, GitHub Actions
-build cache, SPDX SBOM artifacts). See
+summary. Deploys must pin the digest; tags are convenience pointers and the
+repository expires tags after 14 days. The build and publish mechanics mirror
+`redhat-et/praxis-ai`'s publish workflow, with the registry-side mirror
+omitted because maas-api has a single destination. See
 [docs/image-publishing.md](docs/image-publishing.md).
 
 `quay.io/redhat-et/enmaas-api` previously hosted the Python implementation of

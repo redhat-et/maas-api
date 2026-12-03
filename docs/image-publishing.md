@@ -8,8 +8,9 @@ quay.io/redhat-et/enmaas-api   (public, organization namespace)
 ```
 
 The build and publish mechanics mirror `redhat-et/praxis-ai`'s
-`publish-quay` workflow (single destination, no mirror), so the repositories
-share one publish algorithm. Only the project-specific test gate differs.
+`publish-quay` workflow. maas-api has a single destination, so the
+registry-side mirror step is omitted; per-branch concurrency and the
+project-specific Go test gate are kept.
 
 ## Workflow
 
@@ -22,11 +23,13 @@ share one publish algorithm. Only the project-specific test gate differs.
   `docker/build-push-action`, pushing directly from the builder (the image
   never passes through the daemon image store) with the GitHub Actions
   build cache.
-- Pushes the immutable `sha-<full 40-character commit SHA>` tag; the mutable
-  `main` tag is published only when the built commit is still the tip of
-  `main` at publish time (verified against the live ref via the GitHub API).
-  A re-run of an older push, or a superseded queued run, therefore cannot
-  move `main` backward — it publishes the `sha-` tag only, with a notice.
+- Pushes the commit-addressed `sha-<full 40-character commit SHA>` tag; the
+  tag is a convenience pointer and may be rebuilt to a new digest (see
+  "Digest form"). The mutable `main` tag is published only when the built
+  commit is still the tip of `main` at publish time (verified against the
+  live ref via the GitHub API). A re-run of an older push, or a superseded
+  queued run, therefore cannot move `main` backward — it publishes the
+  `sha-` tag only, with a notice.
 - Publishes of the same branch are serialized by a workflow concurrency
   group and are never cancelled mid-run; a newer push replaces a pending
   (not running) publish, and the superseded commit is built via the manual
@@ -40,11 +43,13 @@ share one publish algorithm. Only the project-specific test gate differs.
 ## Manual dispatch
 
 The workflow can be dispatched manually (`Actions → Publish → Run workflow`)
-with an optional full commit SHA reachable from the selected branch,
-defaulting to the branch tip. A dispatch publishes the `sha-<commit>` tag
-(and SBOM artifact) only — it never moves the mutable `main` tag. The
+from any branch, with an optional full commit SHA reachable from the selected
+branch, defaulting to the branch tip. A dispatch publishes the `sha-<commit>`
+tag (and SBOM artifact) only — it never moves the mutable `main` tag. The
 dispatched commit must be a full lowercase SHA reachable from the selected
-branch, verified against the full clone before anything runs.
+branch, verified against the full clone before anything runs. Only users with
+write access to the repository can dispatch; use `main` for release
+candidates.
 
 ## Digest form
 
@@ -56,6 +61,15 @@ commit are not guaranteed to be byte-reproducible, so a re-run may publish a
 different digest for the same `sha-` tag; tags are pointers, the digest
 recorded in the run summary is authoritative. Verify the first image pulls
 and runs on stage before repinning any production deployment.
+
+## Tag expiration
+
+`quay.io/redhat-et/enmaas-api` is configured with `tag_expiration_s=1209600`
+(14 days). Tags, including `:main` and `:sha-<commit>`, may be removed after
+the repository's tag-expiration window, so tags are convenience pointers
+only. Deploy by the digest recorded in the run summary; digest-addressed
+pulls remain the durable reference. If a tag must be retained, adjust the
+repository setting (Quay admin) or re-push it.
 
 ## History
 
@@ -72,7 +86,8 @@ and unaffected. Nothing should consume the Python image by **tag**.
 - **Pull:** the repository is public and needs no pull credentials. No
   cluster pull secret is required to deploy the image.
 - Any previously used `QUAY_USERNAME` / `QUAY_TOKEN` repository secrets are
-  unused once this workflow lands and can be removed.
+  unused once this workflow lands; remove them after the first successful
+  redhat-et publish.
 
 Rotate a robot credential immediately if exposed or when a maintainer with
 access leaves; otherwise rotate at least every 90 days.
@@ -81,7 +96,8 @@ access leaves; otherwise rotate at least every 90 days.
 
 1. Push to `main`; wait for the publish workflow.
 2. Copy the `quay.io/redhat-et/enmaas-api@sha256:...` digest from the run
-   summary and confirm the `maas-api-sbom-<sha>` artifact was uploaded.
+   summary and confirm the `maas-api-sbom-<sha>` artifact was uploaded. Tags
+   may expire after 14 days; the digest is the durable reference.
 3. Pull and run that digest on stage before any production repin.
 4. Pin that digest in the deployment parameters (for example the EnMaaS Helm
    chart or the AppSRE stage parameters).
@@ -90,7 +106,7 @@ access leaves; otherwise rotate at least every 90 days.
 
 - Confirm nothing consumes the existing Python image by **tag** at
   `quay.io/redhat-et/enmaas-api:main`; digest pins are unaffected.
-- Check the `quay.io/redhat-et/enmaas-api` repository settings for tag
-  immutability (would block repushing `:main`) and tag expiration.
+- Tag immutability is disabled so `main` can move; tag expiration is 14 days
+  and accepted (see "Tag expiration").
 - First run: verify the run-summary digest, pull and run that digest on
   stage, and confirm the SBOM artifact before repinning prod.
