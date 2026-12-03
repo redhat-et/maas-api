@@ -33,21 +33,25 @@ The default `upstream` profile preserves the full old maas-api behavior.
 
 ## Image
 
-The image is published by `.github/workflows/publish.yaml` to both registries
-with the same digest:
+The image is published by `.github/workflows/publish.yaml` to the public
+organization repository:
 
 ```text
-quay.io/modden/enmaas-maas-api   (private, interim)
-quay.io/redhat-et/enmaas-api     (public, organization namespace)
+quay.io/redhat-et/enmaas-api
 ```
 
-The workflow pushes `sha-<full-commit>` and `main` to each registry, verifies
-both report the same digest, and records both `image@digest` references in the
-run summary. The modden publishing is unchanged; the redhat-et repository is an
-additional destination. Note that `quay.io/redhat-et/enmaas-api` previously
-hosted the Python implementation of this service; this Go image takes over its
-mutable `main` tag going forward, while existing digest pins of the Python
-image remain valid.
+The workflow pushes `sha-<full-commit>` and, when the built commit is still
+the tip of `main`, the mutable `main` tag, and records the digest in the run
+summary. Deploys must pin the digest. The build and publish mechanics mirror
+`redhat-et/praxis-ai`'s publish workflow (single destination, GitHub Actions
+build cache, SPDX SBOM artifacts). See
+[docs/image-publishing.md](docs/image-publishing.md).
+
+`quay.io/redhat-et/enmaas-api` previously hosted the Python implementation of
+this service; this Go image takes over its mutable `main` tag going forward,
+while existing digest pins of the Python image remain valid. The earlier
+interim `quay.io/modden/enmaas-maas-api` repository is no longer published to;
+its existing tags and digest pins remain pullable.
 
 ## Upstream references
 
