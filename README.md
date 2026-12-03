@@ -31,6 +31,27 @@ The default `upstream` profile preserves the full old maas-api behavior.
 - `LICENSE` — Apache License 2.0
 - `NOTICE` — upstream attribution
 
+## Image
+
+The image is published by `.github/workflows/publish.yaml` to the public
+organization repository:
+
+```text
+quay.io/redhat-et/enmaas-api
+```
+
+The workflow pushes `sha-<full-commit>` and, when the built commit is still
+the tip of `main`, the mutable `main` tag, and records the digest in the run
+summary. Deploys must pin the digest; tags are convenience pointers and the
+repository expires tags after 14 days. The build and publish mechanics mirror
+`redhat-et/praxis-ai`'s publish workflow, with the registry-side mirror
+omitted because maas-api has a single destination. See
+[docs/image-publishing.md](docs/image-publishing.md).
+
+`quay.io/redhat-et/enmaas-api` previously hosted the Python implementation of
+this service; this Go image takes over its mutable `main` tag going forward,
+while existing digest pins of the Python image remain valid.
+
 ## Upstream references
 
 - `upstream` — `opendatahub-io/models-as-a-service`
