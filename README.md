@@ -49,9 +49,7 @@ build cache, SPDX SBOM artifacts). See
 
 `quay.io/redhat-et/enmaas-api` previously hosted the Python implementation of
 this service; this Go image takes over its mutable `main` tag going forward,
-while existing digest pins of the Python image remain valid. The earlier
-interim `quay.io/modden/enmaas-maas-api` repository is no longer published to;
-its existing tags and digest pins remain pullable.
+while existing digest pins of the Python image remain valid.
 
 ## Upstream references
 

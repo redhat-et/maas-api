@@ -59,15 +59,10 @@ and runs on stage before repinning any production deployment.
 
 ## History
 
-- `quay.io/redhat-et/enmaas-api` previously hosted the Python implementation
-  of this service. The Go image built here takes over the repository's
-  mutable `main` tag; existing digest pins of the Python image remain valid
-  and unaffected. Nothing should consume the Python image by **tag**.
-- `quay.io/modden/enmaas-maas-api` (private, interim personal namespace) is
-  no longer published to. Its existing tags and digest pins remain pullable,
-  so deployments pinned there (for example
-  `quay.io/modden/enmaas-maas-api@sha256:5d235f86...`) are unaffected; they
-  simply receive no new builds until repinned to the redhat-et digest.
+`quay.io/redhat-et/enmaas-api` previously hosted the Python implementation
+of this service. The Go image built here takes over the repository's
+mutable `main` tag; existing digest pins of the Python image remain valid
+and unaffected. Nothing should consume the Python image by **tag**.
 
 ## Credentials
 
@@ -76,7 +71,7 @@ and runs on stage before repinning any production deployment.
   `QUAY_ORG_TOKEN` GitHub Actions repository secrets.
 - **Pull:** the repository is public and needs no pull credentials. No
   cluster pull secret is required to deploy the image.
-- The old `QUAY_USERNAME` / `QUAY_TOKEN` secrets (modden builder robot) are
+- Any previously used `QUAY_USERNAME` / `QUAY_TOKEN` repository secrets are
   unused once this workflow lands and can be removed.
 
 Rotate a robot credential immediately if exposed or when a maintainer with

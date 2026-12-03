@@ -196,6 +196,10 @@ jobs:
           PUBLISH_MAIN: ${{ steps.tags.outputs.publish_main }}
         run: |
           test -n "$DIGEST"
+          if ! printf '%s' "$DIGEST" | grep -Eq '^sha256:[0-9a-f]{64}$'; then
+            echo "::error::invalid published image digest: $DIGEST"
+            exit 1
+          fi
           {
             echo "### Published maas-api image"
             echo ""
