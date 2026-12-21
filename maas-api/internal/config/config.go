@@ -76,6 +76,10 @@ type Config struct {
 	// Default: 30 days. Minimum: 1 day.
 	APIKeyMaxExpirationDays int
 
+	// AcceptImportedKeys also validates keys migrated from LiteLLM, whose hashes
+	// were imported as they were stored there. Default: false.
+	AcceptImportedKeys bool
+
 	// AccessCheckTimeoutSeconds bounds the total duration of model access validation.
 	// This limits the staleness window between when access is checked and when the
 	// response reaches the client. Models whose probes don't complete within this
@@ -132,6 +136,7 @@ func Load() *Config {
 	gatewayName := env.GetString("GATEWAY_NAME", constant.DefaultGatewayName)
 	secure, _ := env.GetBool("SECURE", false)
 	maxExpirationDays, _ := env.GetInt("API_KEY_MAX_EXPIRATION_DAYS", constant.DefaultAPIKeyMaxExpirationDays)
+	acceptImportedKeys, _ := env.GetBool("ACCEPT_IMPORTED_KEYS", false)
 	accessCheckTimeoutSeconds, _ := env.GetInt("ACCESS_CHECK_TIMEOUT_SECONDS", 15)
 	sarCacheMaxSize, _ := env.GetInt("SAR_CACHE_MAX_SIZE", constant.DefaultSARCacheMaxSize)
 	lastUsedDebounceSecs, _ := env.GetInt("LAST_USED_DEBOUNCE_SECS", 60)
@@ -175,6 +180,7 @@ func Load() *Config {
 		DebugMode:                 debugMode,
 		DBConnectionURL:           strings.TrimSpace(env.GetString("DATABASE_URL", env.GetString("DB_CONNECTION_URL", ""))),
 		APIKeyMaxExpirationDays:   maxExpirationDays,
+		AcceptImportedKeys:        acceptImportedKeys,
 		AccessCheckTimeoutSeconds: accessCheckTimeoutSeconds,
 		SARCacheMaxSize:           sarCacheMaxSize,
 		LastUsedDebounceSecs:      lastUsedDebounceSecs,

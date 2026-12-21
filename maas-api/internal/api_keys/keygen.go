@@ -130,6 +130,21 @@ func HashAPIKey(key string) string {
 	return hashWithSalt(keyID, secret)
 }
 
+// importedKeyPrefix is the prefix of keys issued by LiteLLM.
+const importedKeyPrefix = "sk-"
+
+// HashImportedAPIKey returns the lookup hash of a key issued by LiteLLM, which
+// stores SHA-256 of the whole key, unsalted. Those keys can only be imported by
+// hash, so they are looked up the way LiteLLM stored them. Returns an empty
+// string for keys in this service's own format.
+func HashImportedAPIKey(key string) string {
+	if !strings.HasPrefix(key, importedKeyPrefix) || strings.HasPrefix(key, KeyPrefix) {
+		return ""
+	}
+	h := sha256.Sum256([]byte(key))
+	return hex.EncodeToString(h[:])
+}
+
 // IsValidKeyFormat checks if a key has the correct format: sk-oai-{key_id}_{secret}
 // Both key_id and secret must be non-empty base62 strings.
 func IsValidKeyFormat(key string) bool {

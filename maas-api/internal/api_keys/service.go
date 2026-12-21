@@ -234,17 +234,7 @@ func (s *Service) GetAPIKey(ctx context.Context, id string) (*ApiKey, error) {
 // - Looks up by hash (O(1) indexed lookup)
 // - Returns user identity if valid, rejection reason if invalid.
 func (s *Service) ValidateAPIKey(ctx context.Context, key string) (*ValidationResult, error) {
-	// Check key format
-	if !IsValidKeyFormat(key) {
-		return &ValidationResult{
-			Valid:  false,
-			Reason: "invalid key format",
-		}, nil
-	}
-
-	// Compute salted hash: SHA-256(key_id + secret)
-	// key_id is embedded in the API key and serves as per-key salt
-	hash := HashAPIKey(key)
+	hash := s.lookupHash(key)
 	if hash == "" {
 		return &ValidationResult{
 			Valid:  false,
@@ -338,6 +328,19 @@ func (s *Service) ValidateAPIKey(ctx context.Context, key string) (*ValidationRe
 		Subscription: metadata.Subscription,
 		Tenant:       metadata.Tenant,
 	}, nil
+}
+
+// lookupHash returns the stored hash to look a key up by, or an empty string if
+// its format is not accepted. Imported LiteLLM keys are accepted only while
+// AcceptImportedKeys is on.
+func (s *Service) lookupHash(key string) string {
+	if IsValidKeyFormat(key) {
+		return HashAPIKey(key)
+	}
+	if s.config != nil && s.config.AcceptImportedKeys {
+		return HashImportedAPIKey(key)
+	}
+	return ""
 }
 
 func (s *Service) subscriptionsEnforced() bool {
