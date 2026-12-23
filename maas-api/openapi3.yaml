@@ -204,6 +204,18 @@ paths:
                                 description:
                                     type: string
                                     description: Optional description
+                                created_by:
+                                    type: string
+                                    format: uuid
+                                    description: Human subject ID required for service accounts only.
+                                operation_id:
+                                    type: string
+                                    format: uuid
+                                    description: Unique issuance operation within the tenant for service accounts only.
+                                key_class:
+                                    type: string
+                                    enum: [service_account]
+                                    description: Required for service accounts. Omit for human keys.
                                 expiresIn:
                                     type: string
                                     description: Expiration duration (e.g., "30d", "90d", "1h"). Defaults to API_KEY_MAX_EXPIRATION_DAYS for regular keys, 1 hour for ephemeral keys.

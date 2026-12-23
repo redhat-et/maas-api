@@ -183,6 +183,24 @@ func TestCreateAPIKey_TokenMintMetrics(t *testing.T) {
 	}
 }
 
+func TestCreateAPIKey_RejectsAPIKeyAuthentication(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	store := NewMockStore()
+	cfg := &config.Config{TenantName: "redteam"}
+	service := NewServiceWithLogger(store, cfg, fixedSubSelector{}, logger.Development())
+	spy := &spyMetricsRecorder{}
+	handler := NewHandler(logger.Development(), service, newMockAdminChecker(), spy)
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/api-keys", nil)
+	c.Request.Header.Set("Authorization", "Bearer "+KeyPrefix+"fixture")
+	handler.CreateAPIKey(c)
+	require.Equal(t, http.StatusForbidden, w.Code)
+	assert.Empty(t, store.keys)
+	require.Len(t, spy.tokenMints, 1)
+	assert.Equal(t, metricsCall{tenant: "redteam", result: "rejected"}, spy.tokenMints[0])
+}
+
 func TestValidateAPIKey_RecordsValidationMetric(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	store := NewMockStore()

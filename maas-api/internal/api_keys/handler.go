@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 
 	"github.com/opendatahub-io/models-as-a-service/maas-api/internal/constant"
 	"github.com/opendatahub-io/models-as-a-service/maas-api/internal/logger"
@@ -29,6 +30,7 @@ const (
 // Regular expressions to match invalid control characters in key name and label values.
 var invalidKeyNameCharsPattern = regexp.MustCompile(`[\x00-\x1F\x7F]`)
 var invalidLabelCharsPattern = regexp.MustCompile(`[\x00-\x1F\x7F]`)
+
 // Kubernetes-style label keys: optional DNS prefix + name
 // https://kubernetes.io/docs/concepts/overview/working-with-objects/labels/#syntax-and-character-set
 // Prefix: DNS subdomain (alphanumeric, dots, hyphens) ending with /
@@ -188,6 +190,9 @@ func (h *Handler) GetAPIKey(c *gin.Context) {
 // If expiresIn is not provided, defaults to API_KEY_MAX_EXPIRATION_DAYS (or 1hr for ephemeral).
 // Users can only create keys for themselves - the key inherits the user's groups.
 type CreateAPIKeyRequest struct {
+	CreatedBy    string            `json:"created_by,omitempty"`
+	KeyClass     string            `json:"key_class,omitempty"`
+	OperationID  string            `json:"operation_id,omitempty"`
 	Name         string            `json:"name,omitempty"` // Required for regular keys, optional for ephemeral
 	Description  string            `json:"description,omitempty"`
 	Subscription string            `json:"subscription,omitempty"` // Optional MaaSSubscription name; when omitted, highest-priority accessible subscription is used
@@ -196,12 +201,51 @@ type CreateAPIKeyRequest struct {
 	Labels       map[string]string `json:"labels,omitempty"`       // Structured key-value pairs for API key metadata
 }
 
+// The trusted caller supplies attribution separately from user-editable labels.
+func (req *CreateAPIKeyRequest) bindAttribution(username string) bool {
+	login := strings.ToLower(strings.TrimSpace(username))
+	for _, field := range []string{"enmaas.key_class", "enmaas.created_by", "enmaas.operation_id"} {
+		if _, exists := req.Labels[field]; exists {
+			return false
+		}
+	}
+	if strings.HasPrefix(login, "sa-policy:") {
+		return false
+	}
+	if !strings.HasPrefix(login, "sa:") {
+		return req.CreatedBy == "" && req.OperationID == "" && req.KeyClass == ""
+	}
+	if login != username || req.Ephemeral || req.KeyClass != "service_account" {
+		return false
+	}
+	for _, value := range []string{strings.TrimPrefix(login, "sa:"), req.CreatedBy, req.OperationID} {
+		id, err := uuid.Parse(value)
+		if err != nil || id == uuid.Nil || id.String() != value {
+			return false
+		}
+	}
+	if req.Labels == nil {
+		req.Labels = make(map[string]string)
+	}
+	req.Labels["enmaas.created_by"] = req.CreatedBy
+	req.Labels["enmaas.operation_id"] = req.OperationID
+	req.Labels["enmaas.key_class"] = req.KeyClass
+	return true
+}
+
 // CreateAPIKey handles POST /v1/api-keys
 // Creates a new API key (sk-oai-* format) per Feature Refinement.
 // If expiresIn is not provided, defaults to API_KEY_MAX_EXPIRATION_DAYS (1hr for ephemeral).
 // Per "Keys Shown Only Once": key is returned ONCE at creation and never again.
 // Users can only create keys for themselves - the key inherits the user's groups.
 func (h *Handler) CreateAPIKey(c *gin.Context) {
+	// Preserve the dogfood registry's restriction on child keys.
+	auth := strings.Fields(c.GetHeader("Authorization"))
+	if len(auth) >= 2 && strings.EqualFold(auth[0], "Bearer") && strings.HasPrefix(auth[1], KeyPrefix) {
+		h.recordTokenMint(h.service.GetTenantName(), "rejected")
+		c.JSON(http.StatusForbidden, gin.H{"error": "API keys cannot create API keys"})
+		return
+	}
 	var req CreateAPIKeyRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
@@ -213,6 +257,10 @@ func (h *Handler) CreateAPIKey(c *gin.Context) {
 		return
 	}
 
+	if !req.bindAttribution(user.Username) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid key attribution"})
+		return
+	}
 	// Validate name requirement for non-ephemeral keys
 	if !req.Ephemeral && req.Name == "" {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "name is required for non-ephemeral keys"})
@@ -270,6 +318,10 @@ func (h *Handler) CreateAPIKey(c *gin.Context) {
 		req.Labels,
 	)
 	if err != nil {
+		if errors.Is(err, errOperationUsed) {
+			c.JSON(http.StatusConflict, gin.H{"error": "operation already recorded"})
+			return
+		}
 		h.logger.Error("Failed to create API key", "error", err)
 		if errors.Is(err, ErrExpirationNotPositive) || errors.Is(err, ErrExpirationExceedsMax) {
 			h.recordTokenMint(user.Tenant, "rejected")
@@ -324,45 +376,45 @@ func (h *Handler) CreateAPIKey(c *gin.Context) {
 // validateLabels validates the labels map for security and size constraints.
 // Labels are user-defined key-value pairs for organizing and filtering API keys.
 func validateLabels(labels map[string]string) error {
-    if labels == nil {
-        return nil
-    }
-    
-    // Limit number of label entries (prevent abuse)
-    if len(labels) > constant.MaxLabelsEntries {
-        return fmt.Errorf("labels cannot exceed %d key-value pairs", constant.MaxLabelsEntries)
-    }
-    
-    // Validate each key-value pair
-    for key, value := range labels {
-        // Key validation
-        if len(key) == 0 {
-            return errors.New("label keys cannot be empty")
-        }
-        if len(key) > constant.MaxLabelKeyLength {
-            return fmt.Errorf("label key '%s' exceeds %d characters", key, constant.MaxLabelKeyLength)
-        }
-        // Only allow alphanumerics, underscores, hyphens, dots (similar to K8s labels). 
+	if labels == nil {
+		return nil
+	}
+
+	// Limit number of label entries (prevent abuse)
+	if len(labels) > constant.MaxLabelsEntries {
+		return fmt.Errorf("labels cannot exceed %d key-value pairs", constant.MaxLabelsEntries)
+	}
+
+	// Validate each key-value pair
+	for key, value := range labels {
+		// Key validation
+		if len(key) == 0 {
+			return errors.New("label keys cannot be empty")
+		}
+		if len(key) > constant.MaxLabelKeyLength {
+			return fmt.Errorf("label key '%s' exceeds %d characters", key, constant.MaxLabelKeyLength)
+		}
+		// Only allow alphanumerics, underscores, hyphens, dots (similar to K8s labels).
 		// Use a package-level variable for comparison to avoid recomputing the regex every iteration of the loop.
-        if !validLabelKeyPattern.MatchString(key) {
-            return fmt.Errorf("label key '%s' contains invalid characters (only alphanumerics, dots, underscores, hyphens allowed)", key)
-        }
-        
-        // Value validation
+		if !validLabelKeyPattern.MatchString(key) {
+			return fmt.Errorf("label key '%s' contains invalid characters (only alphanumerics, dots, underscores, hyphens allowed)", key)
+		}
+
+		// Value validation
 		if len(value) == 0 {
 			return fmt.Errorf("label value for key '%s' cannot be empty", key)
 		}
-        if len(value) > constant.MaxLabelValueLength {
-            return fmt.Errorf("label value for key '%s' exceeds %d characters", key, constant.MaxLabelValueLength)
-        }
+		if len(value) > constant.MaxLabelValueLength {
+			return fmt.Errorf("label value for key '%s' exceeds %d characters", key, constant.MaxLabelValueLength)
+		}
 
-        // Reject control characters in values
+		// Reject control characters in values
 		if invalidLabelCharsPattern.MatchString(value) {
-            return fmt.Errorf("label value for key '%s' contains invalid control characters", key)
-        }
-    }
-    
-    return nil
+			return fmt.Errorf("label value for key '%s' contains invalid control characters", key)
+		}
+	}
+
+	return nil
 }
 
 // ValidateAPIKeyRequest is the request body for validating an API key.

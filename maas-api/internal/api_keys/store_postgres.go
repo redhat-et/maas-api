@@ -89,6 +89,11 @@ func (s *PostgresStore) AddKey(
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'active', $9, $10, $11, $12)
 	`
 
+	// Explicit index inference makes issuance fail if the migration is absent.
+	if labels["enmaas.key_class"] == "service_account" {
+		query += ` ON CONFLICT (tenant, (labels->>'enmaas.operation_id'))
+			WHERE labels->>'enmaas.key_class'='service_account' DO NOTHING`
+	}
 	var labelsParam any
 	if labelsJSON != nil {
 		labelsParam = labelsJSON
@@ -97,14 +102,21 @@ func (s *PostgresStore) AddKey(
 	}
 
 	// Use pq.Array to handle PostgreSQL TEXT[] type
-	_, err = s.db.ExecContext(ctx, query, keyID, username, name, description, keyHash, pq.Array(userGroups), subscription, tenant, time.Now().UTC(), expiresAt, ephemeral, labelsParam)
+	result, err := s.db.ExecContext(ctx, query, keyID, username, name, description, keyHash, pq.Array(userGroups), subscription, tenant, time.Now().UTC(), expiresAt, ephemeral, labelsParam)
 	if err != nil {
 		return fmt.Errorf("failed to insert API key: %w", err)
 	}
 
+	if n, err := result.RowsAffected(); err != nil {
+		return err
+	} else if n == 0 {
+		return errOperationUsed
+	}
 	s.logger.Debug("Stored API key", "id", keyID, "user", logger.RedactValue(username), "ephemeral", ephemeral)
 	return nil
 }
+
+var errOperationUsed = errors.New("service key operation already recorded")
 
 // List returns a paginated list of API keys with optional filtering.
 // Pagination is mandatory - no unbounded queries allowed.
